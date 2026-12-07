@@ -12,7 +12,10 @@ claude plugin marketplace add wrenchitorg/wrenchit-access-manager-plugins
 claude plugin install wam@wrenchit
 ```
 
-Then in any session run `/wam:login`. Requires Node 18+ (no npm install needed; the server has zero dependencies).
+Then in any session run `/wam:login`.
+
+**On a server, over SSH, or anywhere without a browser:** `/wam:login` gives you a link instead of opening one. Open it on any device and sign in. Your browser then tries to open an address starting with `http://localhost:14555/auth/callback?code=` and may say it can't connect; copy that whole address and paste it back to Claude. The code in it works once, for ten minutes, and only for the sign-in that made the link.
+ Requires Node 18+ (no npm install needed; the server has zero dependencies).
 
 ## What you get
 
@@ -94,6 +97,6 @@ By default the tools call the Wrenchit router at `https://ai.wrenchit.net/v1/acc
 
 ## Notes
 
-- Port 14555 is shared with the WrenchitCode desktop app and CLI. Quit them before signing in here.
+- Port 14555 is shared with the WrenchitCode desktop app and CLI. If one of them is running, sign in by pasting the address back, as on a server.
 - The router does not broker arbitrary HTTP calls yet, so `wam_http` works in direct mode only.
 - Refresh tokens rotate on every use and a replay revokes the family, so the plugin persists the new token before using it. Do not copy `auth.json` between machines.

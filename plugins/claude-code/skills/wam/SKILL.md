@@ -9,7 +9,7 @@ WAM is a broker: you name a permitted secret and what to do with it, WAM applies
 
 ## Workflow
 
-1. `wam_whoami`. If not signed in, call `wam_login`; it opens the browser for the Wrenchit sign-in. If the browser does not come back within the wait, show the user the URL it returns and call `wam_login` again afterwards.
+1. `wam_whoami`. If not signed in, call `wam_login`; it opens the browser for the Wrenchit sign-in. On a server or over SSH it returns a link and steps instead: show them to the user as they are, and when the user pastes the address their browser ended on (it starts with `http://localhost:14555/auth/callback?code=`), call `wam_login` with it as `code`. That address is a one-time sign-in code for this attempt only, not a password; never ask for a password, key or token.
 2. `wam_refs` to discover what policy allows: SSH servers (ID, user@host, command policy), Cloudflare tokens (permitted operations), GitHub tokens (repos, access) and HTTP secrets, including what another account lent this one. Cache this mentally for the conversation; re-run only when something is missing.
 3. To look, use the read-only tools: `wam_read` (list, stat, read files), `wam_transfer_status`, `wam_cloudflare_read`, `wam_github_read`, `wam_shares`, `wam_grants`. They cannot change anything, so the user can allow them once and not be asked again.
 4. To change something, use `wam_ssh`, `wam_files`, `wam_transfer`, `wam_cloudflare`, `wam_github` or `wam_http`.
@@ -30,7 +30,7 @@ WAM is a broker: you name a permitted secret and what to do with it, WAM applies
 ## Troubleshooting
 
 - `Not signed in` → `wam_login`.
-- `Port 14555 is already in use` → the WrenchitCode desktop app or CLI is running; ask the user to quit it, then retry `wam_login`.
+- Port 14555 in use (the WrenchitCode app or CLI is running) → `wam_login` still returns a link; the user signs in and pastes the address their browser ended on.
 - `not a permitted ssh target` → run `wam_refs`; the user may need to add the server in WrenchitCode (Settings > Access) or ask an operator for a policy binding.
 - `forbidden` / `bad_command` from WAM → the policy blocked it; do not work around it.
 

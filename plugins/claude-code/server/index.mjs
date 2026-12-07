@@ -162,14 +162,36 @@ function openBrowser(url) {
 const page = (title, body) =>
   `<!doctype html><meta charset="utf-8"><title>${title}</title><body style="font-family:system-ui;margin:3rem;max-width:36rem"><h2>${title}</h2><p>${body}</p></body>`
 
-// One pending attempt at a time. The listener is opened per attempt and closed
-// once the code arrives, so the port is only held while a sign-in is live.
+// One pending attempt at a time. A sign-in can finish two ways: the browser
+// comes back to the loopback listener (same machine), or the user pastes the
+// address their browser ended on (any other machine, e.g. this one is a server
+// reached over SSH). The pasted code is useless without the PKCE verifier held
+// here, so it is not a credential on its own.
 let pending
+const HEADLESS = Boolean(process.env.SSH_CONNECTION || process.env.SSH_TTY) || (process.platform === "linux" && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY)
+
+async function redeem(attempt, code) {
+  if (attempt.redeeming) return attempt.redeeming
+  attempt.redeeming = (async () => {
+    try {
+      const { status, payload } = await tokenPost({ grant_type: "authorization_code", code, code_verifier: attempt.verifier, redirect_uri: CALLBACK_URL })
+      if (!payload?.access_token) throw new Error(payload?.error_description ?? payload?.error ?? `HTTP ${status}`)
+      attempt.result = toTokens(payload)
+      writeTokens(attempt.result)
+    } catch (cause) {
+      attempt.error = String(cause.message ?? cause)
+    }
+    attempt.done = true
+    attempt.close()
+  })()
+  return attempt.redeeming
+}
+
 function startSignIn() {
   if (pending && !pending.done) return pending
   const codes = pkce()
   const state = b64url(randomBytes(32))
-  const attempt = { url: authorizeUrl({ challenge: codes.challenge, state }), done: false, error: undefined, result: undefined }
+  const attempt = { url: authorizeUrl({ challenge: codes.challenge, state }), verifier: codes.verifier, state, done: false, error: undefined, result: undefined, listening: true }
   attempt.promise = new Promise((resolve) => {
     const server = createServer(async (req, res) => {
       const url = new URL(req.url ?? "/", CALLBACK_URL)
@@ -180,57 +202,58 @@ function startSignIn() {
       }
       const code = url.searchParams.get("code")
       const failure = url.searchParams.get("error_description") ?? url.searchParams.get("error")
-      const finish = (error, result) => {
-        attempt.done = true
-        attempt.error = error
-        attempt.result = result
-        server.close()
-        resolve()
-      }
       if (!code || failure) {
-        res.writeHead(200, { "content-type": "text/html" }).end(page("Wrenchit sign-in failed", failure ?? "missing authorization code"))
-        return finish(failure ?? "missing authorization code")
+        attempt.done = true
+        attempt.error = failure ?? "missing authorization code"
+        res.writeHead(200, { "content-type": "text/html" }).end(page("Wrenchit sign-in failed", attempt.error))
+        return attempt.close()
       }
-      try {
-        const { status, payload } = await tokenPost({
-          grant_type: "authorization_code",
-          code,
-          code_verifier: codes.verifier,
-          redirect_uri: CALLBACK_URL,
-        })
-        if (!payload?.access_token) throw new Error(payload?.error_description ?? payload?.error ?? `HTTP ${status}`)
-        const tokens = toTokens(payload)
-        writeTokens(tokens)
-        res.writeHead(200, { "content-type": "text/html" }).end(
-          page("Signed in to Wrenchit", `Claude Code can now use Wrenchit Access Manager as ${tokens.email ?? tokens.sub}. You can close this tab.`),
-        )
-        finish(undefined, tokens)
-      } catch (cause) {
-        res.writeHead(200, { "content-type": "text/html" }).end(page("Wrenchit sign-in failed", String(cause.message ?? cause)))
-        finish(String(cause.message ?? cause))
-      }
+      await redeem(attempt, code)
+      res.writeHead(200, { "content-type": "text/html" }).end(
+        attempt.result
+          ? page("Signed in to Wrenchit", `Claude Code can now use Wrenchit Access Manager as ${attempt.result.email ?? attempt.result.sub}. You can close this tab.`)
+          : page("Wrenchit sign-in failed", attempt.error),
+      )
     })
-    server.once("error", (cause) => {
-      attempt.done = true
-      attempt.error =
-        cause.code === "EADDRINUSE"
-          ? `Port ${CALLBACK_PORT} is already in use (WrenchitCode's daemon or CLI holds it while running). Quit it and call wam_login again.`
-          : String(cause.message ?? cause)
+    attempt.close = () => {
+      server.close()
       resolve()
+    }
+    // A busy port only rules out the automatic way back; pasting still works.
+    server.once("error", (cause) => {
+      attempt.listening = false
+      attempt.listenError = cause.code === "EADDRINUSE" ? `port ${CALLBACK_PORT} is in use` : String(cause.message ?? cause)
     })
     server.listen(CALLBACK_PORT, "localhost")
     setTimeout(() => {
-      if (!attempt.done) {
-        attempt.done = true
-        attempt.error = "Sign-in timed out after 10 minutes."
-        server.close()
-        resolve()
-      }
+      if (attempt.done) return
+      attempt.done = true
+      attempt.error = "Sign-in timed out after 10 minutes."
+      attempt.close()
     }, 10 * 60 * 1000).unref()
   })
   pending = attempt
   return attempt
 }
+
+// Takes what the user pasted: the whole address the browser ended on, or just
+// the code from it.
+async function finishWithPaste(pasted) {
+  const attempt = pending
+  if (!attempt || (attempt.done && !attempt.result)) throw new Error("There is no sign-in waiting for a code (it may have timed out). Call wam_login again for a fresh link.")
+  if (attempt.done) return attempt
+  const value = String(pasted).trim()
+  const query = /[?&]code=/.test(value) ? new URL(value.includes("://") ? value : `http://localhost/?${value.replace(/^[?&]/, "")}`).searchParams : undefined
+  if (query?.get("error")) throw new Error(`The sign-in page reported: ${query.get("error_description") ?? query.get("error")}`)
+  if (query?.get("state") && query.get("state") !== attempt.state) throw new Error("That address belongs to a different sign-in attempt. Open the newest link and paste the address it ends on.")
+  const code = query ? query.get("code") : value
+  if (!code || /\s/.test(code)) throw new Error("Paste the whole address the browser ended on (it starts with http://localhost:14555/auth/callback?code=...).")
+  await redeem(attempt, code)
+  return attempt
+}
+
+const pasteSteps = (url) =>
+  `1. Open this link in a browser on any device and sign in:\n${url}\n2. The browser then tries to open an address starting with http://localhost:${CALLBACK_PORT}${CALLBACK_PATH}?code=... and may show "can't connect". That is expected.\n3. Copy that whole address from the address bar and give it to wam_login as \`code\`. It works once, for 10 minutes, and only for this sign-in.`
 
 // ---------------------------------------------------------------------------
 // WAM / router calls
@@ -436,12 +459,13 @@ const tools = [
     name: "wam_login",
     annotations: { readOnlyHint: false, destructiveHint: false },
     description:
-      "Sign in to Wrenchit (auth.wrenchit.net) so the other wam_* tools can act for the user's account. Opens the browser for the OIDC PKCE sign-in and waits for it to finish; the user may need to complete it. Call wam_whoami first to see whether a sign-in already exists.",
+      "Sign in to Wrenchit (auth.wrenchit.net) so the other wam_* tools can act for the user's account. On a machine with a browser it opens the sign-in page and waits. On a server or over SSH it returns a link instead: the user opens it on any device, signs in, and pastes back the address their browser ended on, which you pass as `code`. Show the user the link and the steps exactly as returned. Call wam_whoami first to see whether a sign-in already exists.",
     inputSchema: {
       type: "object",
       properties: {
         openBrowser: { type: "boolean", description: "Open the sign-in page in the default browser (default true)." },
         waitSeconds: { type: "integer", description: "How long to wait for the browser to come back before returning the URL for a manual attempt (default 120)." },
+        code: { type: "string", description: "To finish a sign-in started on another device: the whole address the browser ended on after signing in (http://localhost:14555/auth/callback?code=...), or just its code. Use this on servers and other machines with no browser." },
       },
     },
   },
@@ -799,10 +823,18 @@ async function handleTool(name, args = {}) {
           return text(`Already signed in as ${existing.email ?? existing.sub}. Call wam_logout first to switch accounts.`)
         } catch {}
       }
+      if (args.code) {
+        const finished = await finishWithPaste(args.code)
+        if (finished.result) return text(`Signed in as ${finished.result.email ?? finished.result.sub}. The wam_* tools now act for this account.`)
+        pending = undefined
+        return text(`Sign-in failed: ${finished.error}. Call wam_login again for a fresh link.`, true)
+      }
       const attempt = startSignIn()
-      if (args.openBrowser !== false) openBrowser(attempt.url)
+      const here = args.openBrowser !== false && !HEADLESS
+      if (here) openBrowser(attempt.url)
       log("sign-in URL:", attempt.url)
-      const wait = Math.max(5, Math.min(Number(args.waitSeconds ?? 120), 600)) * 1000
+      // With no browser on this machine there is nothing to wait for.
+      const wait = here ? Math.max(5, Math.min(Number(args.waitSeconds ?? 120), 600)) * 1000 : 500
       await Promise.race([attempt.promise, new Promise((r) => setTimeout(r, wait).unref())])
       if (attempt.done && attempt.result) return text(`Signed in as ${attempt.result.email ?? attempt.result.sub}. The wam_* tools now act for this account.`)
       if (attempt.done && attempt.error) {
@@ -810,7 +842,9 @@ async function handleTool(name, args = {}) {
         return text(`Sign-in failed: ${attempt.error}`, true)
       }
       return text(
-        `The browser has not come back yet. Ask the user to finish signing in at:\n${attempt.url}\nThen call wam_login again (it resumes the same attempt) or wam_whoami to check.`,
+        here && attempt.listening
+          ? `The browser has not come back yet. Ask the user to finish signing in at:\n${attempt.url}\nThen call wam_login again (it resumes the same attempt) or wam_whoami to check.\n\nIf the browser is on another device:\n${pasteSteps(attempt.url)}`
+          : `Sign in from any device${attempt.listenError ? ` (${attempt.listenError} here, so the browser cannot come back by itself)` : ""}:\n${pasteSteps(attempt.url)}`,
       )
     }
     case "wam_refs": {
@@ -1076,7 +1110,7 @@ async function handle(message) {
       return reply({
         protocolVersion: params?.protocolVersion ?? "2025-06-18",
         capabilities: { tools: {} },
-        serverInfo: { name: "wam", version: "0.2.0" },
+        serverInfo: { name: "wam", version: "0.2.1" },
         instructions:
           "Wrenchit Access Manager tools. Start with wam_refs to see the servers and tokens this account may use. To look without changing anything use the read-only tools: wam_read (list, stat and read files on a server), wam_transfer_status, wam_cloudflare_read, wam_github_read, wam_shares, wam_grants. To change something use wam_ssh (commands), wam_files (edits), wam_transfer (copy, move, download or upload files and folders of any size), wam_cloudflare, wam_github, wam_http. wam_share and wam_unshare lend a server or token to another account by email; wam_server, wam_token and wam_grant manage what the account already has. Credentials are never returned; do not try to print them, and never ask for one to be typed into a tool.",
       })
