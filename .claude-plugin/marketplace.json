@@ -1,0 +1,14 @@
+{
+  "name": "wrenchit",
+  "description": "Wrenchit Access Manager plugins: let an AI coding agent use your permitted servers and tokens without ever seeing a credential.",
+  "owner": {
+    "name": "Wrenchit"
+  },
+  "plugins": [
+    {
+      "name": "wam",
+      "source": "./plugins/claude-code",
+      "description": "Wrenchit Access Manager tools: brokered SSH, file transfer, Cloudflare, GitHub and API access with your Wrenchit sign-in."
+    }
+  ]
+}

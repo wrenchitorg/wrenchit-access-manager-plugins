@@ -1,0 +1,7 @@
+{
+  "name": "wam",
+  "version": "0.2.0",
+  "description": "Wrenchit Access Manager: sign in with your Wrenchit account and let Claude use permitted servers, Cloudflare and GitHub tokens and API secrets through the WAM broker without ever seeing a credential.",
+  "author": { "name": "Wrenchit" },
+  "keywords": ["wrenchit", "secrets", "ssh", "cloudflare", "broker"]
+}

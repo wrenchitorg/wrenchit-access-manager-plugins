@@ -1,0 +1,16 @@
+{
+  "description": "Asks for confirmation before destructive brokered actions (destructive SSH or wam_files commands, system file writes, transfers that move or overwrite, Cloudflare and GitHub deletes, DELETE requests, deploy keys, and anything that shares, revokes, removes or re-grants a server or token). Other WAM calls get no decision, so the normal permission prompts apply.",
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "mcp__.*wam.*__wam_(ssh|files|transfer|cloudflare|http|github|share|unshare|server|token|grant)$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/guard.mjs\""
+          }
+        ]
+      }
+    ]
+  }
+}
