@@ -14,11 +14,11 @@ import { fileURLToPath } from "node:url"
 const root = dirname(dirname(fileURLToPath(import.meta.url)))
 const ref = (name, kind, extra = {}) => ({ name, reference: `wsm://engine/p/development/${name}`, environment: "development", kinds: [kind], metadata: { name: `${name} label` }, ...extra })
 const refs = [
-  ref("SRV_AAAAAAAAAAAA", "ssh", { commandPolicy: "allowlist", metadata: { name: "web", host: "10.0.0.5", user: "deploy", port: 22 } }),
+  ref("SRV_AAAAAAAAAAAA", "ssh", { commandPolicy: "allowlist", readPaths: ["/var/log/**"], writePaths: ["/**"], metadata: { name: "web", host: "10.0.0.5", user: "deploy", port: 22 } }),
   ref("SRV_LENTLENTLENT", "ssh", { commandPolicy: "review", shared: true, sharedByEmail: "owner@example.com", metadata: { name: "lent", host: "10.0.0.9", user: "x" } }),
   ref("SRV_NOLISTNOLIST", "ssh", { commandPolicy: "allowlist", metadata: { name: "nolist", host: "10.0.0.7", user: "x" } }),
   ref("CF_MAIN", "cloudflare", { operations: ["zones.list", "dns.delete"] }),
-  ref("GH_MAIN", "github", { repos: ["acme/app"], access: "write" }),
+  ref("GH_MAIN", "github", { repos: ["acme/app"], access: "write", allowPush: ["main"], allowMerge: true }),
 ]
 const servers = [
   { id: "SRV_AAAAAAAAAAAA", alias: "web", host: "10.0.0.5", port: 22, user: "deploy", auth: "key", commandPolicy: "allowlist", allowCommands: ["uptime", "df -*"], orphan: false },
@@ -110,6 +110,9 @@ test("wam_refs lists GitHub tokens and who lent a server", async () => {
   const listed = await tool("wam_refs", {})
   assert.match(listed.text, /GitHub tokens:[\s\S]*GH_MAIN[\s\S]*acme\/app[\s\S]*access: write/)
   assert.match(listed.text, /SRV_LENTLENTLENT.*lent by owner@example\.com/)
+  assert.match(listed.text, /files: read \/var\/log; read and write \/\n/)
+  assert.match(listed.text, /SRV_NOLISTNOLIST[\s\S]*files: none/)
+  assert.match(listed.text, /push to: main — merge pull requests: yes — write deploy keys: no/)
 })
 
 test("wam_read reads and refuses every changing step before anything is sent", async () => {
