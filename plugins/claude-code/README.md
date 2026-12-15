@@ -44,17 +44,20 @@ Tools that change something:
 | `wam_transfer` | copy, move, download or upload files and folders of any size; server to server runs inside WAM |
 | `wam_cloudflare` | curated Cloudflare API operations with a permitted token |
 | `wam_github` | GitHub REST calls, and deploy keys made on a permitted server |
+| `wam_git` | clone, pull or push a GitHub repo on a permitted server or this machine |
 | `wam_share` / `wam_unshare` | lend a server or token to another Wrenchit account by email, or take it back |
 | `wam_server` | test, rename or remove one of your servers |
 | `wam_token` | test or remove a Cloudflare or GitHub token |
 | `wam_grant` | folders and per-coil, per-chat or per-project grants |
 | `wam_http` | brokered HTTP call with an injected secret (direct mode only, see below) |
 
-No tool takes a credential, and none changes a server's host, user, command policy or allowed commands: adding a server or token and changing its policy stay in WrenchitCode (Settings > Access). Cloning or pushing with git through WAM is not offered here, because the git remote WAM hands out is itself a credential.
+No tool takes a credential, and none changes a server's host, user, command policy or allowed commands: adding a server or token and changing its policy stay in WrenchitCode (Settings > Access).
+
+`wam_git` uses the short-lived git remote WAM hands out for one repository. That remote is itself a credential, so the plugin never shows it to Claude: git gets it for a single command, the checkout keeps the normal `github.com` address as its origin, and the output is scrubbed. While git runs on a server, an administrator of that server could see the remote in the process list; it works for that one repository only and lapses an hour after its last use. Pushes go only to the branches your GitHub token allows in WrenchitCode (Settings > Connectors > GitHub). For a server that must pull by itself, with no Claude involved, make a deploy key with `wam_github` instead.
 
 Slash commands: `/wam:login`, `/wam:refs [environment]`, `/wam:logout`.
 
-A `PreToolUse` hook asks you to confirm destructive SSH commands (including command steps in `wam_files`), `wam_files` writes into system paths, `wam_transfer` calls that move or overwrite, Cloudflare and GitHub deletes, deploy keys, brokered DELETE requests, and every share, unshare, rename, removal and grant change. It never auto-approves: every other WAM call goes through your normal Claude Code permission settings.
+A `PreToolUse` hook asks you to confirm destructive SSH commands (including command steps in `wam_files`), `wam_files` writes into system paths, `wam_transfer` calls that move or overwrite, Cloudflare and GitHub deletes, deploy keys, git pushes, brokered DELETE requests, and every share, unshare, rename, removal and grant change. It never auto-approves: every other WAM call goes through your normal Claude Code permission settings.
 
 ## Fewer permission prompts
 

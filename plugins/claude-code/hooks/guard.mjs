@@ -1,7 +1,7 @@
 // PreToolUse guard for the WAM tools. Reads the pending call on stdin and asks
 // the user to confirm calls that destroy something: destructive SSH commands
 // (including command steps in a wam_files batch), file writes into system
-// paths, Cloudflare and GitHub deletes, brokered DELETE requests, and every
+// paths, Cloudflare and GitHub deletes, git pushes, brokered DELETE requests, and every
 // call that changes who may use what: sharing, revoking, removing or renaming
 // a server or token, and folders and grants.
 //
@@ -75,6 +75,8 @@ process.stdin.on("end", () => {
     if (op !== "request") reasons.push(`${op === "deploy_key.create" ? `puts a new deploy key for ${args.repo ?? "a repo"} on ${args.server ?? "a server"}` : `removes a deploy key from ${args.repo ?? "a repo"}`}`)
     if (op === "request" && String(args.method ?? "GET").toUpperCase() === "DELETE") reasons.push(`deletes through GitHub (${args.path ?? ""})`)
   }
+
+  if (/wam_git$/.test(tool) && args.action === "push") reasons.push(`pushes to ${args.repo ?? "a repo"}, branch ${args.branch ?? "?"}`)
 
   if (/wam_share$/.test(tool)) {
     const kind = args.kind ?? "ssh"

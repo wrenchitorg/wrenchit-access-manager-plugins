@@ -1,6 +1,6 @@
 ---
 name: wam
-description: Use Wrenchit Access Manager (WAM) tools to operate servers over SSH, move files, call the Cloudflare and GitHub APIs, share a server or token with another account, or make brokered HTTP calls with secrets the user's Wrenchit account is permitted to use. Use whenever the user asks to check, restart, inspect or deploy something on one of their servers, manage DNS/Pages/Workers/KV/R2 on Cloudflare, or call an API that needs one of their stored keys. Credentials never leave WAM.
+description: Use Wrenchit Access Manager (WAM) tools to operate servers over SSH, move files, call the Cloudflare and GitHub APIs, clone, pull or push GitHub repos with git, share a server or token with another account, or make brokered HTTP calls with secrets the user's Wrenchit account is permitted to use. Use whenever the user asks to check, restart, inspect or deploy something on one of their servers, manage DNS/Pages/Workers/KV/R2 on Cloudflare, or call an API that needs one of their stored keys. Credentials never leave WAM.
 ---
 
 # Wrenchit Access Manager
@@ -12,7 +12,7 @@ WAM is a broker: you name a permitted secret and what to do with it, WAM applies
 1. `wam_whoami`. If not signed in, call `wam_login`; it opens the browser for the Wrenchit sign-in. On a server or over SSH it returns a link and steps instead: show them to the user as they are, and when the user pastes the address their browser ended on (it starts with `http://localhost:14555/auth/callback?code=`), call `wam_login` with it as `code`. That address is a one-time sign-in code for this attempt only, not a password; never ask for a password, key or token.
 2. `wam_refs` to discover what policy allows: SSH servers (ID, user@host, command policy), Cloudflare tokens (permitted operations), GitHub tokens (repos, access) and HTTP secrets, including what another account lent this one. Cache this mentally for the conversation; re-run only when something is missing.
 3. To look, use the read-only tools: `wam_read` (list, stat, read files), `wam_transfer_status`, `wam_cloudflare_read`, `wam_github_read`, `wam_shares`, `wam_grants`. They cannot change anything, so the user can allow them once and not be asked again.
-4. To change something, use `wam_ssh`, `wam_files`, `wam_transfer`, `wam_cloudflare`, `wam_github` or `wam_http`.
+4. To change something, use `wam_ssh`, `wam_files`, `wam_transfer`, `wam_cloudflare`, `wam_github`, `wam_git` or `wam_http`.
 
 ## Rules
 
@@ -50,4 +50,14 @@ Use `wam_transfer` to copy, move, download or upload files and folders; never `s
 - `wam_server` tests, renames or removes a server; `wam_token` tests or removes a Cloudflare or GitHub token. Removing deletes the stored credential for good.
 - `wam_grants` shows folders and what each WrenchitCode coil, chat or project may use; `wam_grant` changes them. A save replaces the whole set, so read first and send the full list.
 - Adding a server or token, replacing a credential, and changing a host, command policy or allowed commands are done by the user in WrenchitCode (Settings > Access). Never ask the user to paste a key, password or token into the conversation.
-- GitHub: `wam_github` sends REST calls and makes deploy keys on a permitted server. Cloning or pushing with git through WAM is not available from this plugin.
+- GitHub: `wam_github` sends REST calls and makes deploy keys on a permitted server.
+
+## Git
+
+Use `wam_git` to clone, pull or push a GitHub repo, on a server (`server`) or on this machine (leave `server` out). Never ask for a GitHub token, and never put one on a server.
+
+- If no token covers the repo, the user adds one in WrenchitCode (Settings > Connectors > GitHub); tell them which repo is missing.
+- `pull` only fast-forwards. If it refuses, show the user why; do not reset or discard their changes to get past it.
+- `push` sends the checked-out commit to `branch`. Push only when the user asked, and to a branch the token allows (listed by `wam_refs`); open a pull request with `wam_github` for the rest.
+- A job that is still running returns an ID: check it with `action: "status"` now and then instead of waiting in a loop.
+- A server whose command policy is `allowlist` refuses this. Use a deploy key (`wam_github`, `deploy_key.create`) when a server has to pull by itself.

@@ -19,6 +19,7 @@ import { homedir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { spawn } from "node:child_process"
 import { download, upload, format as formatTransfer } from "./transfer.mjs"
+import { check as checkGit, JOB, jobId, readStatus, runLocal, scrub, startCommand, statusCommand } from "./git.mjs"
 
 // ---------------------------------------------------------------------------
 // Configuration
@@ -432,6 +433,64 @@ async function runGitHub(args, request) {
   return formatUpstream(ref, result.json)
 }
 
+// The GitHub token to use for a repo: the one named, or the only one covering it.
+async function tokenFor(repo, wanted) {
+  if (wanted) return resolveRef(wanted, "github")
+  const refs = (await listRefs()).filter((ref) => ref.kinds?.includes("github"))
+  if (refs.length === 0) throw new Error("No GitHub token is set up in WAM for this account. The user adds one in WrenchitCode (Settings > Connectors > GitHub) and lists the repo there.")
+  const covers = (pattern) => new RegExp(`^${pattern.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*")}$`, "i").test(repo)
+  const fits = refs.filter((ref) => !ref.repos?.length || ref.repos.some(covers))
+  if (fits.length === 1) return fits[0]
+  if (fits.length === 0) throw new Error(`No GitHub token in WAM covers ${repo}. The user can add the repo to a token in WrenchitCode (Settings > Connectors > GitHub).`)
+  throw new Error(`Several GitHub tokens cover ${repo}. Name one with token: ${fits.map((ref) => ref.name).join(", ")}.`)
+}
+
+async function runGit(args) {
+  const { action } = args
+  const sshCommand = async (server, command) => {
+    const result = await call("POST", "/v1/access/use/ssh", "/v1/use/ssh", { reference: server.reference, request: { command }, actor: actor() })
+    if (result.status !== 200) throw new Error(scrub(describeFailure(result)))
+    return result.json
+  }
+  const report = (server, id, status) => {
+    if (status.state === "unknown") return text(`No git job ${id} on ${server.name}: it already reported its result, or was never started.`, true)
+    const head = status.state === "running" ? `Still running on ${server.name}. Check it with action "status", server "${server.name}" and id "${id}"; do other work meanwhile.` : `git ${status.state} on ${server.name}`
+    return text([head, status.log].filter(Boolean).join("\n"), status.state === "failed")
+  }
+  if (action === "status") {
+    if (!args.server || !JOB.test(String(args.id ?? ""))) throw new Error("status needs server and the id an earlier call returned.")
+    const server = await resolveRef(args.server, "ssh")
+    return report(server, args.id, readStatus((await sshCommand(server, statusCommand(args.id))).stdout))
+  }
+
+  const repo = String(args.repo ?? "").trim().replace(/^(https:\/\/github\.com\/|git@github\.com:)/i, "").replace(/\/$/, "").replace(/\.git$/, "")
+  const job = { action, repo, path: String(args.path ?? ""), branch: args.branch ? String(args.branch) : undefined }
+  const problem = checkGit({ ...job, server: args.server })
+  if (problem) throw new Error(problem)
+  if (args.server && DIRECT) throw new Error("wam_git on a server needs the Wrenchit router: a server cannot reach WAM itself in direct mode.")
+  const server = args.server ? await resolveRef(args.server, "ssh") : undefined
+  const token = await tokenFor(repo, args.token)
+  const ticket = await call("POST", "/v1/access/use/github/git", "/v1/use/github/git", { reference: token.reference, repo, write: action === "push", actor: actor() })
+  if (ticket.status !== 200) return text(describeFailure(ticket), true)
+  if (!/^\/v1\/(access\/)?git\/[\w./-]+$/.test(ticket.json?.path ?? "")) throw new Error("WAM did not return a git remote.")
+  const remote = (DIRECT ? DIRECT_URL : ROUTER_BASE) + ticket.json.path
+
+  if (!server) {
+    const result = await runLocal({ ...job, path: resolve(job.path.replace(/^~(?=[\\/]|$)/, homedir())), remote })
+    return text(`git ${action} ${result.ok ? "done" : "failed"} on this machine\n${result.log}`, !result.ok)
+  }
+  const id = jobId()
+  const started = await sshCommand(server, startCommand({ id, ...job, remote }))
+  if (started.exitCode !== 0) return text(`git could not start on ${server.name}: ${scrub(started.stderr || started.stdout)}`, true)
+  // Most jobs end within this wait; a longer one is followed by its ID.
+  for (let polls = 0; polls < 20; polls++) {
+    await new Promise((done) => setTimeout(done, polls < 5 ? 1000 : 2000))
+    const status = readStatus((await sshCommand(server, statusCommand(id))).stdout)
+    if (status.state !== "running") return report(server, id, status)
+  }
+  return report(server, id, { state: "running" })
+}
+
 async function runFiles(args, steps) {
   const ref = await resolveRef(args.server, "ssh")
   const request = { steps, ...(args.continueOnError ? { continueOnError: true } : {}), ...(args.timeoutMs ? { timeoutMs: args.timeoutMs } : {}) }
@@ -630,7 +689,7 @@ const tools = [
     name: "wam_github",
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
     description:
-      "Change something on GitHub with a permitted token through WAM. operation \"request\" (default) sends one REST call (method, path, optional query and JSON body) and needs a token whose access is write for anything but GET. \"deploy_key.create\" has WAM make a key pair on a permitted server and register its public half as a deploy key on repo (the private key never leaves the server); \"deploy_key.remove\" removes one by keyId. For reads use wam_github_read. Cloning or pushing with git is not available from this plugin.",
+      "Change something on GitHub with a permitted token through WAM. operation \"request\" (default) sends one REST call (method, path, optional query and JSON body) and needs a token whose access is write for anything but GET. \"deploy_key.create\" has WAM make a key pair on a permitted server and register its public half as a deploy key on repo (the private key never leaves the server); \"deploy_key.remove\" removes one by keyId. For reads use wam_github_read; to clone, pull or push use wam_git.",
     inputSchema: {
       type: "object",
       properties: {
@@ -648,6 +707,25 @@ const tools = [
         timeoutMs: { type: "integer" },
       },
       required: ["token"],
+    },
+  },
+  {
+    name: "wam_git",
+    annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
+    description:
+      "Clone, pull or push a GitHub repository with git through WAM, on a permitted server or on this machine (leave server out). Works for private repos without any GitHub credential on that machine; none is shown or left behind, and origin stays the normal github.com address. \"clone\" puts repo into path, which must not exist yet (or be empty); \"pull\" fast-forwards the branch checked out at path and never merges or discards work; \"push\" sends the commit checked out at path to branch, which must be one the token may push to (wam_refs lists them). It never force pushes, pushes tags or deletes branches. A long job on a server returns an id: check it with \"status\" (server and id). Submodules are not fetched and Git LFS files arrive as pointers.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        action: { type: "string", enum: ["clone", "pull", "push", "status"] },
+        repo: { type: "string", description: "OWNER/REPO. Needed for clone, pull and push." },
+        server: { type: "string", description: "Server ID, unique display name or wsm:// reference. Leave out to work on this machine." },
+        path: { type: "string", description: "The folder to clone into, or the existing checkout. On a server: absolute, or starting with ~/." },
+        branch: { type: "string", description: "clone: the branch to check out (default the repo's own). push: the branch on GitHub to push to (required)." },
+        token: { type: "string", description: "GitHub token ID, unique display name or wsm:// reference. Only needed when several cover the repo." },
+        id: { type: "string", description: "status: the job ID an earlier call returned." },
+      },
+      required: ["action"],
     },
   },
   {
@@ -968,6 +1046,8 @@ async function handleTool(name, args = {}) {
       }
       return runGitHub(args, request)
     }
+    case "wam_git":
+      return runGit(args)
     case "wam_shares": {
       const item = args.name ? await resolveRef(args.name, args.kind ?? "ssh") : undefined
       const listed = await manage("GET", "/v1/access/shares", undefined, item ? { kind: args.kind ?? "ssh", name: item.name } : {})
@@ -1113,9 +1193,9 @@ async function handle(message) {
       return reply({
         protocolVersion: params?.protocolVersion ?? "2025-06-18",
         capabilities: { tools: {} },
-        serverInfo: { name: "wam", version: "0.2.2" },
+        serverInfo: { name: "wam", version: "0.3.0" },
         instructions:
-          "Wrenchit Access Manager tools. Start with wam_refs to see the servers and tokens this account may use. To look without changing anything use the read-only tools: wam_read (list, stat and read files on a server), wam_transfer_status, wam_cloudflare_read, wam_github_read, wam_shares, wam_grants. To change something use wam_ssh (commands), wam_files (edits), wam_transfer (copy, move, download or upload files and folders of any size), wam_cloudflare, wam_github, wam_http. wam_share and wam_unshare lend a server or token to another account by email; wam_server, wam_token and wam_grant manage what the account already has. Credentials are never returned; do not try to print them, and never ask for one to be typed into a tool.",
+          "Wrenchit Access Manager tools. Start with wam_refs to see the servers and tokens this account may use. To look without changing anything use the read-only tools: wam_read (list, stat and read files on a server), wam_transfer_status, wam_cloudflare_read, wam_github_read, wam_shares, wam_grants. To change something use wam_ssh (commands), wam_files (edits), wam_transfer (copy, move, download or upload files and folders of any size), wam_cloudflare, wam_github, wam_git (clone, pull, push), wam_http. wam_share and wam_unshare lend a server or token to another account by email; wam_server, wam_token and wam_grant manage what the account already has. Credentials are never returned; do not try to print them, and never ask for one to be typed into a tool.",
       })
     case "notifications/initialized":
     case "notifications/cancelled":
