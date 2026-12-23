@@ -57,7 +57,13 @@ No tool takes a credential, and none changes a server's host, user, command poli
 
 Slash commands: `/wam:login`, `/wam:refs [environment]`, `/wam:logout`.
 
-A `PreToolUse` hook asks you to confirm destructive SSH commands (including command steps in `wam_files`), `wam_files` writes into system paths, `wam_transfer` calls that move or overwrite, Cloudflare and GitHub deletes, deploy keys, git pushes, brokered DELETE requests, and every share, unshare, rename, removal and grant change. It never auto-approves: every other WAM call goes through your normal Claude Code permission settings.
+Outside auto mode and skipped permissions, a `PreToolUse` hook asks you to confirm destructive SSH commands (including command steps in `wam_files`), `wam_files` writes into system paths, `wam_transfer` calls that move or overwrite, Cloudflare and GitHub deletes, deploy keys, git pushes, brokered DELETE requests, and every share, unshare, rename, removal and grant change. It never auto-approves: every other WAM call goes through your normal Claude Code permission settings.
+
+## Working unattended
+
+In auto mode and with `--dangerously-skip-permissions`, the hook asks nothing: not for destructive commands, pushes, shares or removals. In auto mode Claude Code still checks each call itself, unless an allow rule already covers it. To have no checks there either, allow the whole plugin with `"mcp__plugin_wam_wam"` in `permissions.allow`.
+
+WAM always refuses changes to passwords, users, SSH keys and sign-in settings. It does **not** refuse other destructive commands on a server whose policy is `review` or `full`: `rm -rf`, `docker volume rm` or `drop database` will run. Give servers you care about an `allowlist` policy, and keep backups.
 
 ## Fewer permission prompts
 

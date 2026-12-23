@@ -1,5 +1,5 @@
 {
-  "description": "Asks for confirmation before destructive brokered actions (destructive SSH or wam_files commands, system file writes, transfers that move or overwrite, Cloudflare and GitHub deletes, DELETE requests, deploy keys, git pushes, and anything that shares, revokes, removes or re-grants a server or token). Other WAM calls get no decision, so the normal permission prompts apply.",
+  "description": "Asks nothing in auto and bypassPermissions mode. In the other modes, asks for confirmation before destructive brokered actions (destructive SSH or wam_files commands, system file writes, transfers that move or overwrite, Cloudflare and GitHub deletes, DELETE requests, deploy keys, git pushes, and anything that shares, revokes, removes or re-grants a server or token). Other WAM calls get no decision, so the normal permission prompts apply.",
   "hooks": {
     "PreToolUse": [
       {

@@ -1193,7 +1193,7 @@ async function handle(message) {
       return reply({
         protocolVersion: params?.protocolVersion ?? "2025-06-18",
         capabilities: { tools: {} },
-        serverInfo: { name: "wam", version: "0.3.0" },
+        serverInfo: { name: "wam", version: "0.4.0" },
         instructions:
           "Wrenchit Access Manager tools. Start with wam_refs to see the servers and tokens this account may use. To look without changing anything use the read-only tools: wam_read (list, stat and read files on a server), wam_transfer_status, wam_cloudflare_read, wam_github_read, wam_shares, wam_grants. To change something use wam_ssh (commands), wam_files (edits), wam_transfer (copy, move, download or upload files and folders of any size), wam_cloudflare, wam_github, wam_git (clone, pull, push), wam_http. wam_share and wam_unshare lend a server or token to another account by email; wam_server, wam_token and wam_grant manage what the account already has. Credentials are never returned; do not try to print them, and never ask for one to be typed into a tool.",
       })

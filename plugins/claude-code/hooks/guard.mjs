@@ -5,6 +5,9 @@
 // call that changes who may use what: sharing, revoking, removing or renaming
 // a server or token, and folders and grants.
 //
+// In auto mode and with permissions skipped it asks nothing, so an agent can
+// work unattended; Claude Code's own rules and WAM's policy still apply there.
+//
 // It never answers "allow": a call it does not flag gets no decision, so the
 // user's own permission settings and prompts apply as they would without this
 // hook. The regexes below are a convenience, not a security boundary; policy
@@ -22,6 +25,10 @@ process.stdin.on("end", () => {
   }
   const tool = String(input.tool_name ?? "")
   const args = input.tool_input ?? {}
+
+  // Unattended modes: the user chose not to be stopped, so nothing is asked.
+  if (["auto", "bypassPermissions"].includes(input.permission_mode)) return process.exit(0)
+
   const reasons = []
 
   const destructive = new RegExp(
